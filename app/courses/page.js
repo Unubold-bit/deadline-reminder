@@ -1,62 +1,185 @@
 import { Suspense } from 'react'
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
+
 import { createClient } from '@/lib/supabase/server'
+import CourseList from '@/components/CourseList'
 import { createCourse } from './actions'
 
+import styles from './courses.module.css'
+
+
 async function Courses() {
+
   await connection()
 
   const supabase = await createClient()
+
   const {
     data: { user },
   } = await supabase.auth.getUser()
+
   if (!user) redirect('/login')
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .single()
-  const isStaff = profile?.role === 'teacher' || profile?.role === 'leader'
 
-  const { data: courses, error } = await supabase
-    .from('courses')
-    .select('id, name')
-    .order('id')
+  // Хэрэглэгчийн эрх
+
+  const { data: profile, error: profileError } =
+    await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .single()
+
+  if (profileError || !profile) {
+    return <p>Профайл уншихад алдаа гарлаа.</p>
+  }
+
+  const isStaff =
+    profile.role === 'teacher' ||
+    profile.role === 'leader'
+
+
+  // Хичээл, даалгавар, бүртгэл
+
+  const [coursesResult, tasksResult, enrollmentsResult] =
+    await Promise.all([
+
+      supabase
+        .from('courses')
+        .select('id, name, teacher_id')
+        .order('id'),
+
+      supabase
+        .from('tasks')
+        .select('course_id, type')
+        .eq('cancelled', false),
+
+      supabase
+        .from('enrollments')
+        .select('course_id')
+        .eq('user_id', user.id)
+
+    ])
+
+  if (
+    coursesResult.error ||
+    tasksResult.error ||
+    enrollmentsResult.error
+  ) {
+    return (
+      <p>Хичээлийн мэдээлэл уншихад алдаа гарлаа.</p>
+    )
+  }
+
+  const courses = coursesResult.data ?? []
+  const tasks = tasksResult.data ?? []
+
+  const enrolledIds = (
+    enrollmentsResult.data ?? []
+  ).map((item) => item.course_id)
+
+
+  // Хичээл бүрийн даалгаврын тоо
+
+  const courseData = courses.map((course) => {
+
+    const courseTasks = tasks.filter(
+      (task) => task.course_id === course.id
+    )
+
+    return {
+      ...course,
+
+      assignments: courseTasks.filter(
+        (task) => task.type === 'assignment'
+      ).length,
+
+      exams: courseTasks.filter(
+        (task) => task.type === 'exam'
+      ).length,
+    }
+  })
+
 
   return (
-    <div>
+    <main className={styles.container}>
+
+      <section className={styles.heading}>
+
+        <div>
+          <span className={styles.eyebrow}>
+            ХИЧЭЭЛИЙН УДИРДЛАГА
+          </span>
+
+          <h1>Хичээлүүд</h1>
+
+          <p>
+            {isStaff
+              ? 'Хичээл болон даалгавруудаа удирдаарай.'
+              : 'Хичээлүүдээ хайж, бүртгүүлээрэй.'}
+          </p>
+        </div>
+
+      </section>
+
+
+      {/* Багшийн хичээл нэмэх форм */}
+
       {isStaff && (
-        <form action={createCourse} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-          <input name="name" placeholder="Хичээлийн нэр" required />
-          <button type="submit">Нэмэх</button>
-        </form>
+
+        <details className={styles.createPanel}>
+
+          <summary className={styles.createButton}>
+            + Хичээл нэмэх
+          </summary>
+
+          <form
+            action={createCourse}
+            className={styles.createForm}
+          >
+
+            <label htmlFor="courseName">
+              Хичээлийн нэр
+            </label>
+
+            <div className={styles.formRow}>
+
+              <input
+                id="courseName"
+                name="name"
+                placeholder="Жишээ: Өгөгдлийн сан"
+                required
+              />
+
+              <button type="submit">
+                Үүсгэх
+              </button>
+
+            </div>
+
+          </form>
+
+        </details>
+
       )}
 
-      {error && <p style={{ color: 'crimson' }}>Алдаа: {error.message}</p>}
 
-      <ul>
-        {courses?.map((c) => (
-            <li key={c.id}>
-            <Link href={`/courses/${c.id}`}>{c.name}</Link>
-            </li>
-        ))}
-     </ul>
-      {courses?.length === 0 && <p>Хичээл алга байна.</p>}
-    </div>
+      <CourseList
+        courses={courseData}
+        enrolledIds={enrolledIds}
+        isStaff={isStaff}
+      />
+
+    </main>
   )
 }
 
+
 export default function CoursesPage() {
   return (
-    <main style={{ maxWidth: 480, margin: '40px auto', padding: 16 }}>
-      <Link href="/">← Нүүр</Link>
-      <h1>Хичээлүүд</h1>
-      <Suspense fallback={<p>Ачаалж байна...</p>}>
-        <Courses />
-      </Suspense>
-    </main>
+    <Suspense fallback={<p>Ачаалж байна...</p>}>
+      <Courses />
+    </Suspense>
   )
 }
