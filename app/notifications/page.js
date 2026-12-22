@@ -44,7 +44,16 @@ async function NotificationsContent() {
     return <p>Мэдэгдэл уншихад алдаа гарлаа.</p>
   }
 
-  const notifications = data ?? []
+  const notifications = (data ?? []).map(item => ({
+  ...item,
+  formattedDate: item.sent_at
+    ? new Date(item.sent_at).toLocaleString('mn-MN', {
+        timeZone: 'Asia/Ulaanbaatar',
+        dateStyle: 'medium',
+        timeStyle: 'short'
+      })
+    : 'Огноо тодорхойгүй'
+  }))
 
 
   return (

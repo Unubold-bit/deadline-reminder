@@ -14,23 +14,30 @@ export default function PushButton() {
   const [status, setStatus] = useState('')
 
   async function enable() {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+  try {
+    if (
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window)
+    ) {
       setStatus('Энэ хөтөч Web Push дэмжихгүй байна')
       return
     }
 
     const permission = await Notification.requestPermission()
+
     if (permission !== 'granted') {
-      setStatus('Зөвшөөрөл өгөөгүй тул асаахгүй')
+      setStatus('Мэдэгдлийн зөвшөөрөл өгөөгүй байна')
       return
     }
 
-    const reg = await navigator.serviceWorker.register('/sw.js')
-    await navigator.serviceWorker.ready
+    setStatus('Бүртгэж байна...')
 
-    let sub = await reg.pushManager.getSubscription()
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
+    await navigator.serviceWorker.register('/sw.js')
+
+    const reg = await navigator.serviceWorker.ready
+
+    function subscribe() {
+      return reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(
           process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -38,13 +45,50 @@ export default function PushButton() {
       })
     }
 
-    const json = sub.toJSON()
-    const res = await savePushSubscription({
-      endpoint: json.endpoint,
-      p256dh: json.keys.p256dh,
-      auth: json.keys.auth,
-    })
-    setStatus(res.ok ? 'Мэдэгдэл асалаа ✅' : `Алдаа: ${res.error}`)
+    async function save(sub) {
+      const json = sub.toJSON()
+
+      return savePushSubscription({
+        endpoint: json.endpoint,
+        p256dh: json.keys.p256dh,
+        auth: json.keys.auth,
+      })
+    }
+
+    let sub = await reg.pushManager.getSubscription()
+    const hadSubscription = Boolean(sub)
+
+    if (!sub) {
+      sub = await subscribe()
+    }
+
+    let res = await save(sub)
+
+    // Хуучин subscription эрхийн зөрчил үүсгэвэл
+    if (
+      !res.ok &&
+      hadSubscription &&
+      res.code === '42501'
+    ) {
+      await sub.unsubscribe()
+
+      if (await reg.pushManager.getSubscription()) {
+        throw new Error('Хуучин бүртгэл цуцлагдсангүй')
+      }
+
+      sub = await subscribe()
+      res = await save(sub)
+    }
+
+    setStatus(
+      res.ok
+        ? 'Мэдэгдэл аслаа ✅'
+        : `Алдаа: ${res.error}`
+    )
+
+    } catch (error) {
+        setStatus(`Алдаа: ${error.message}`)
+    }
   }
 
   async function test() {

@@ -197,7 +197,7 @@ export default function NotificationList({
                     <p>{item.message}</p>
 
                     <small>
-                      {formatDate(item.sent_at)}
+                      {item.formattedDate}
                     </small>
 
                   </div>

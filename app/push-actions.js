@@ -34,7 +34,13 @@ export async function sendTestPush() {
     .select('id, endpoint, p256dh, auth')
     .eq('user_id', user.id)
 
-  if (error) return { ok: false, error: error.message }
+  if (error) {
+    return {
+      ok: false,
+      error: error.message,
+      code: error.code,
+    }
+  }
   if (!subs?.length) return { ok: false, error: 'Бүртгэл алга. Эхлээд мэдэгдэл асаа' }
 
   setVapidDetails(
@@ -67,4 +73,32 @@ export async function sendTestPush() {
     }
   }
   return { ok: sent > 0, sent }
+}
+
+export async function removePushSubscription(endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint) {
+    return { ok: false, error: 'Endpoint байхгүй' }
+  }
+
+  const supabase = await createClient()
+
+  const {
+    data: { user }
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { ok: false, error: 'Нэвтрээгүй' }
+  }
+
+  const { error } = await supabase
+    .from('push_subscriptions')
+    .delete()
+    .eq('user_id', user.id)
+    .eq('endpoint', endpoint)
+
+  if (error) {
+    return { ok: false, error: error.message }
+  }
+
+  return { ok: true }
 }

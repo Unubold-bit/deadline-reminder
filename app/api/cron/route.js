@@ -91,19 +91,75 @@ async function createReminders(admin, now) {
 }
 
 async function sendPending(admin, now) {
+
+  // 1. Хүлээгдэж буй идэвхтэй сануулгууд
+
   const { data: pending, error: pendingError } = await admin
     .from('notifications')
-    .select('id, user_id, message, task:tasks(course_id)')
+    .select(`
+      id,
+      user_id,
+      task_id,
+      message,
+      task:tasks!inner(course_id, due_at, cancelled)
+    `)
     .eq('status', 'pending')
+    .eq('kind', 'reminder')
+    .eq('task.cancelled', false)
+    .gt('task.due_at', now.toISOString())
+    .order('id')
     .limit(200)
-  if (pendingError) console.error('pending query:', pendingError.message)
+
+  if (pendingError) {
+    throw new Error(pendingError.message)
+  }
+
   if (!pending?.length) return 0
 
-  const userIds = [...new Set(pending.map((n) => n.user_id))]
-  const { data: subs } = await admin
+
+  // 2. Даалгавраа хийсэн хэрэглэгчдийг шалгах
+
+  const taskIds = [...new Set(
+    pending.map(n => n.task_id)
+  )]
+
+  const userIds = [...new Set(
+    pending.map(n => n.user_id)
+  )]
+
+  const { data: progress, error: progressError } = await admin
+    .from('task_progress')
+    .select('user_id, task_id')
+    .eq('done', true)
+    .in('task_id', taskIds)
+    .in('user_id', userIds)
+
+  if (progressError) {
+    throw new Error(progressError.message)
+  }
+
+  const doneKeys = new Set(
+    (progress ?? []).map(
+      p => `${p.task_id}:${p.user_id}`
+    )
+  )
+
+
+  // 3. Push бүртгэлүүдийг авах
+
+  const { data: subs, error: subsError } = await admin
     .from('push_subscriptions')
     .select('id, user_id, endpoint, p256dh, auth')
     .in('user_id', userIds)
+
+  if (subsError) {
+    throw new Error(subsError.message)
+  }
+
+  if (!subs?.length) return 0
+
+
+  // 4. VAPID тохиргоо
 
   setVapidDetails(
     process.env.VAPID_SUBJECT,
@@ -112,45 +168,110 @@ async function sendPending(admin, now) {
   )
 
   let sent = 0
+
+
+  // 5. Мэдэгдэл бүрийг илгээх
+
   for (const n of pending) {
-    const userSubs = (subs ?? []).filter((s) => s.user_id === n.user_id)
+
+    const key = `${n.task_id}:${n.user_id}`
+
+    // Даалгавраа хийсэн бол сануулахгүй
+
+    if (doneKeys.has(key)) continue
+
+    const userSubs = subs.filter(
+      s => s.user_id === n.user_id
+    )
+
+    // Push бүртгэлгүй бол pending хэвээр үлдээнэ
+
+    if (!userSubs.length) continue
+
+
     const payload = JSON.stringify({
       title: 'Deadline Reminder',
       body: n.message,
-      url: n.task?.course_id ? `/courses/${n.task.course_id}` : '/',
+      url: `/courses/${n.task.course_id}`,
     })
 
     let delivered = 0
-    let transientFailure = false
+
+
     for (const s of userSubs) {
+
       try {
         await sendNotification(
-          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          {
+            endpoint: s.endpoint,
+            keys: {
+              p256dh: s.p256dh,
+              auth: s.auth,
+            },
+          },
           payload
         )
+
         delivered++
-      } catch (e) {
-        if (e.statusCode === 404 || e.statusCode === 410) {
-          await admin.from('push_subscriptions').delete().eq('id', s.id)
+
+      } catch (error) {
+
+        if (
+          error.statusCode === 404 ||
+          error.statusCode === 410
+        ) {
+
+          // Хүчингүй болсон subscription устгах
+
+          const { error: deleteError } = await admin
+            .from('push_subscriptions')
+            .delete()
+            .eq('id', s.id)
+
+          if (deleteError) {
+            console.error(
+              'Subscription cleanup failed:',
+              deleteError.message
+            )
+          }
+
         } else {
-          transientFailure = true
-          console.error('push failed:', e.statusCode, e.message)
+
+          console.error(
+            'Push failed:',
+            error.statusCode ?? 'unknown'
+          )
+
         }
       }
     }
 
-    // Түр зуурын алдаа гарсан, нэг ч хүрээгүй бол дараагийн удаа дахин оролдоно
-    if (delivered === 0 && transientFailure) continue
 
-    await admin
+    // 6. Нэг ч Push амжилттай болоогүй
+
+    if (delivered === 0) continue
+
+
+    // 7. Амжилттай илгээсэн төлөв хадгалах
+
+    const { error: updateError } = await admin
       .from('notifications')
-      .update({ status: 'sent', sent_at: now.toISOString() })
+      .update({
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+      })
       .eq('id', n.id)
-    if (delivered > 0) sent++
+      .eq('status', 'pending')
+
+    if (updateError) {
+      throw new Error(updateError.message)
+    }
+
+    sent++
   }
+
   return sent
 }
-
 export async function GET(request) {
   if (!authorized(request)) {
     return Response.json({ error: 'unauthorized' }, { status: 401 })
