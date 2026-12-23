@@ -97,7 +97,11 @@ export async function removePushSubscription(endpoint) {
     .eq('endpoint', endpoint)
 
   if (error) {
-    return { ok: false, error: error.message }
+    return {
+      ok: false,
+      error: error.message,
+      code: error.code
+    }
   }
 
   return { ok: true }
