@@ -139,6 +139,7 @@ async function Dashboard() {
 
   // 5. Dashboard-ийн тооцоолол
 
+// eslint-disable-next-line react-hooks/purity -- Request-time server timestamp
   const now = Date.now()
 
   const completed = tasks.filter(

@@ -111,6 +111,7 @@ async function Tasks() {
     courses.map((course) => [course.id, course])
   )
 
+  // eslint-disable-next-line react-hooks/purity -- Request-time server timestamp
   const now = Date.now()
 
   const tasks = (tasksResult.data ?? [])

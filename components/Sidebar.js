@@ -10,6 +10,7 @@ const menu = [
   { name: 'Даалгавар', href: '/tasks', icon: '▣' },
   { name: 'Хуанли', href: '/calendar', icon: '▦' },
   { name: 'Мэдэгдэл', href: '/notifications', icon: '♧' },
+  { name: 'Тохиргоо', href: '/settings', icon: '⚙' },
 ] 
 
 export default function Sidebar() {
